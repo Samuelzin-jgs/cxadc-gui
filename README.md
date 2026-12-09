@@ -25,6 +25,20 @@ ld-decode and hifi-decode).
 - **Driver switching** between `cxadc` and `cx88` (V4L2) on the fly, plus a choice of which one loads at boot
 - Multiple card support (`cxadc0`, `cxadc1`, …)
 
+## AppImage (any distro)
+
+Download `cxadc-gui-x86_64.AppImage` from the [latest release](https://github.com/Samuelzin-jgs/cxadc-gui/releases/latest):
+
+```bash
+chmod +x cxadc-gui-x86_64.AppImage
+./cxadc-gui-x86_64.AppImage
+```
+
+The AppImage contains only the GUI. The cxadc kernel module still has to be installed:
+see below, or the [cxadc-linux3](https://github.com/happycube/cxadc-linux3) instructions.
+For writing parameters without a password, the udev rule from `install-cxadc.sh` is recommended;
+without it, every change asks for a password through `pkexec`.
+
 ## Installation (Arch / CachyOS)
 
 Dependencies:

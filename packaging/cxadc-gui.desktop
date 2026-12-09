@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=CXADC Control
+Comment=Control the cxadc driver parameters
+Exec=cxadc-gui
+Icon=cxadc-gui
+Categories=AudioVideo;Video;
+Terminal=false

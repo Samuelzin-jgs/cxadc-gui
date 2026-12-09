@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <rect x="8" y="8" width="240" height="240" rx="44" fill="#16181d"/>
+  <rect x="8" y="8" width="240" height="240" rx="44" fill="none" stroke="#3a7bd5" stroke-width="6"/>
+  <line x1="32" y1="128" x2="224" y2="128" stroke="#3a3f4a" stroke-width="3" stroke-dasharray="8 8"/>
+  <path d="M32 128 C 48 128, 52 60, 68 60 S 88 196, 104 196 S 124 84, 140 84 S 160 172, 176 172 S 196 104, 212 104 L 224 112"
+        fill="none" stroke="#6ee68c" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="128" y="230" font-family="DejaVu Sans, sans-serif" font-size="34" font-weight="bold"
+        fill="#e6e6e6" text-anchor="middle">CXADC</text>
+</svg>
