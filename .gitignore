@@ -1,0 +1,7 @@
+# build (qmake)
+Makefile
+.qmake.stash
+*.o
+moc_*
+cxadc-gui
+build/
