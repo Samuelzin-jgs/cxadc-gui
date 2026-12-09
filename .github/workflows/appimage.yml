@@ -37,6 +37,7 @@ jobs:
           QMAKE: /usr/bin/qmake6
           APPIMAGE_EXTRACT_AND_RUN: "1"
           EXTRA_PLATFORM_PLUGINS: "libqwayland-egl.so;libqwayland-generic.so"
+          EXTRA_QT_PLUGINS: "wayland-graphics-integration-client;wayland-shell-integration;wayland-decoration-client"
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           [ "$GITHUB_REF_TYPE" = tag ] || VERSION="git-${GITHUB_SHA::7}"
