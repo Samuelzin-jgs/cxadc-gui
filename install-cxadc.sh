@@ -43,15 +43,10 @@ echo "==> Building and installing the GUI (cxadc-gui)"
 GUI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ( cd "$GUI_DIR" && qmake6 && make -j"$(nproc)" )
 sudo install -m755 "$GUI_DIR/cxadc-gui" /usr/local/bin/cxadc-gui
-sudo tee /usr/share/applications/cxadc-gui.desktop >/dev/null <<'D'
-[Desktop Entry]
-Type=Application
-Name=CXADC Control
-Comment=Control the cxadc driver parameters
-Exec=/usr/local/bin/cxadc-gui
-Icon=audio-card
-Categories=AudioVideo;Utility;
-D
+sudo install -m644 "$GUI_DIR/packaging/cxadc-gui.desktop" /usr/share/applications/cxadc-gui.desktop
+sudo sed -i 's|^Exec=.*|Exec=/usr/local/bin/cxadc-gui|' /usr/share/applications/cxadc-gui.desktop
+sudo install -Dm644 "$GUI_DIR/packaging/cxadc-gui.png" /usr/share/icons/hicolor/256x256/apps/cxadc-gui.png
+sudo install -Dm644 "$GUI_DIR/packaging/cxadc-gui.svg" /usr/share/icons/hicolor/scalable/apps/cxadc-gui.svg
 
 echo "==> Replacing the cx88 driver with cxadc"
 sudo modprobe -r cx8800 cx88_alsa cx8802 cx88xx 2>/dev/null || true
