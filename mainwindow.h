@@ -40,6 +40,7 @@ private slots:
     void switchDriver();
     void setBootDriver();
     void refreshDriverState();
+    void applyCx88Format();
 
 private:
     QString card() const;
@@ -53,7 +54,7 @@ private:
     void setControlsBusy(bool busy);
 
     // driver
-    QComboBox *m_drvActive, *m_drvBoot;
+    QComboBox *m_drvActive, *m_drvBoot, *m_cx88Fmt;
     QLabel *m_drvStatus;
 
     // card selection

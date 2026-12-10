@@ -23,6 +23,9 @@ ld-decode and hifi-decode).
 - **Recording** of raw samples (`.u8` / `.u16`), with an optional duration
 - **Boot defaults**: saves the parameters to a udev rule (`/etc/udev/rules.d/99-cxadc-params.rules`)
 - **Driver switching** between `cxadc` and `cx88` (V4L2) on the fly, plus a choice of which one loads at boot
+- **cx88 capture format** for NTSC / PAL-M: 720x480 (stock), 720x486 (SMPTE active picture) or
+  720x525 (full frame with VBI), always interlaced. It is applied to the driver, so every V4L2 app
+  that doesn't pick its own size gets it. 486 and 525 lines need the patched driver below.
 - Multiple card support (`cxadc0`, `cxadc1`, …)
 
 ## AppImage (any distro)
@@ -82,6 +85,33 @@ Run the script again after every kernel update.
 qmake6 && make
 ./cxadc-gui
 ```
+
+## Patched cx88 driver: 486 and 525 lines (optional)
+
+The stock `cx88` V4L2 driver never captures more than 480 lines on NTSC / PAL-M.
+`cx88-fullraster/` contains a small patch for `cx88xx` and `cx8800` that allows up to **720x525**:
+
+| Format  | What you get                                                            |
+|---------|-------------------------------------------------------------------------|
+| 720x480 | Stock active picture (unchanged)                                        |
+| 720x486 | SMPTE 486-line active picture: the window grows 4 lines up and 2 down   |
+| 720x525 | The whole frame, starting right after vsync: VBI lines included         |
+
+```bash
+./cx88-fullraster/install-cx88-fullraster.sh
+```
+
+It fetches the matching cx88 source for every installed kernel (from the stable kernel tree),
+applies the patch, builds and installs the modules into `/lib/modules/<kernel>/updates/`, and
+reloads the driver if it's in use. Run it again after every kernel update.
+To go back to the stock driver, delete `/lib/modules/*/updates/cx88-fullraster` and run `sudo depmod -a`.
+
+Limits of the hardware: the CX2388x video decoder blanks everything outside the picture, so the
+VBI lines come out black (no sync, no teletext/closed caption data), and the width stays at 720.
+For the real full raster (910x525 at 4×fsc with sync, blanking and burst), use cxadc with
+`tenxfsc = 14318181`.
+
+`fullraster_vdelay` (module parameter of `cx88xx`, default 2) sets where the 525-line window starts.
 
 ## Notes
 

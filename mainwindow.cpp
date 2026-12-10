@@ -20,6 +20,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSettings>
 #include <QSlider>
 #include <QSpinBox>
 #include <QSplitter>
@@ -29,6 +30,13 @@
 #include <QVBoxLayout>
 
 #include <cstring>
+#include <fcntl.h>
+#include <linux/videodev2.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+
+static QString boundDriver();
+static QStringList setCx88FullFrame(int lines525);
 
 // Driver defaults (cxadc.c, default_*)
 static const QMap<QString, int> kDefaults = {
@@ -71,6 +79,18 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     m_drvStatus->setWordWrap(true);
     dF->addRow("Active driver:", m_drvActive);
     dF->addRow("Driver at boot:", m_drvBoot);
+    m_cx88Fmt = new QComboBox;
+    m_cx88Fmt->addItem("720x480 — active picture (stock)", 480);
+    m_cx88Fmt->addItem("720x486 — SMPTE active picture", 486);
+    m_cx88Fmt->addItem("720x525 — full frame with VBI", 525);
+    {
+        const int saved = QSettings("cxadc-gui", "cxadc-gui").value("cx88/lines", 480).toInt();
+        const int idx = m_cx88Fmt->findData(saved);
+        m_cx88Fmt->setCurrentIndex(idx >= 0 ? idx : 0);
+    }
+    dF->addRow("cx88 format (NTSC/PAL-M):", m_cx88Fmt);
+    dF->addRow(hint("486 and 525 lines need the patched cx88 driver (cx88-fullraster/ in the "
+                    "repository); the stock driver stops at 480. 625-line standards always use 720x576."));
     dF->addRow(m_drvStatus);
     lv->addWidget(drvBox);
 
@@ -325,6 +345,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     });
     connect(m_drvActive, &QComboBox::activated, this, &MainWindow::switchDriver);
     connect(m_drvBoot, &QComboBox::activated, this, &MainWindow::setBootDriver);
+    connect(m_cx88Fmt, &QComboBox::activated, this, [this] {
+        QSettings("cxadc-gui", "cxadc-gui").setValue("cx88/lines", m_cx88Fmt->currentData().toInt());
+        applyCx88Format();
+    });
     connect(m_autoLevelBtn, &QPushButton::clicked, this, &MainWindow::runAutoLevel);
     connect(m_monBtn, &QPushButton::clicked, this, &MainWindow::toggleMonitor);
     connect(m_recBtn, &QPushButton::clicked, this, &MainWindow::toggleRecord);
@@ -340,6 +364,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     m_fscHz->setVisible(false);
     refreshDriverState();
     refreshCards();
+    if (boundDriver().contains("cx88"))
+        applyCx88Format();
 }
 
 MainWindow::~MainWindow()
@@ -704,6 +730,62 @@ static QString bootDriver()
                ? "cxadc" : "cx88";
 }
 
+// The cx88 driver keeps one capture format per card, shared by every program that opens
+// /dev/videoN. Set it to the full interlaced frame so apps that don't pick a format
+// themselves get both fields: 720x525 on 525-line standards with the patched driver from
+// cx88-fullraster/ (the stock driver clamps this to 720x480), 720x576 on 625-line ones.
+static QStringList setCx88FullFrame(int lines525)
+{
+    QStringList out;
+    QDir d("/sys/class/video4linux");
+    for (const QString &v : d.entryList({"video*"}, QDir::AllEntries | QDir::System)) {
+        const QString drv = QFileInfo(QFile::symLinkTarget(d.filePath(v) + "/device/driver")).fileName();
+        if (drv != "cx8800") continue;
+        QFile nameF(d.filePath(v) + "/name");
+        const QString name = nameF.open(QIODevice::ReadOnly) ? QString::fromUtf8(nameF.readAll()).trimmed() : QString();
+        if (!name.contains(" video")) continue;   // skip the vbi and radio nodes
+
+        const QString dev = "/dev/" + v;
+        int fd = ::open(dev.toLocal8Bit().constData(), O_RDWR | O_NONBLOCK);
+        for (int i = 0; fd < 0 && errno == ENOENT && i < 20; ++i) {  // udev may still be creating it
+            ::usleep(100000);
+            fd = ::open(dev.toLocal8Bit().constData(), O_RDWR | O_NONBLOCK);
+        }
+        if (fd < 0) { out << QString("%1: could not open (%2)").arg(dev, strerror(errno)); continue; }
+
+        v4l2_std_id std = V4L2_STD_NTSC_M;
+        ioctl(fd, VIDIOC_G_STD, &std);
+        const unsigned int lines = (std & V4L2_STD_525_60) ? lines525 : 576;
+
+        v4l2_format fmt{};
+        fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        if (ioctl(fd, VIDIOC_G_FMT, &fmt) == 0) {
+            fmt.fmt.pix.width = 720;
+            fmt.fmt.pix.height = lines;
+            fmt.fmt.pix.field = V4L2_FIELD_INTERLACED;
+            fmt.fmt.pix.bytesperline = 0;
+            fmt.fmt.pix.sizeimage = 0;
+            if (ioctl(fd, VIDIOC_S_FMT, &fmt) == 0)
+                out << QString("%1: %2x%3 %4").arg(dev).arg(fmt.fmt.pix.width).arg(fmt.fmt.pix.height)
+                           .arg(fmt.fmt.pix.field == V4L2_FIELD_INTERLACED ? "interlaced" : "NOT interlaced");
+            else
+                out << QString("%1: could not set the format (%2)").arg(dev, strerror(errno));
+        }
+        ::close(fd);
+    }
+    return out;
+}
+
+void MainWindow::applyCx88Format()
+{
+    const int want = m_cx88Fmt->currentData().toInt();
+    for (const QString &l : setCx88FullFrame(want)) {
+        log("cx88 capture format → " + l);
+        if (!l.contains(QString("x%1 ").arg(want)) && l.contains("x480 "))
+            log("  (the stock cx88 driver is limited to 480 lines: install cx88-fullraster/ for 486/525)");
+    }
+}
+
 void MainWindow::refreshDriverState()
 {
     const QString bound = boundDriver();
@@ -750,6 +832,8 @@ void MainWindow::switchDriver()
                              "Close any program using the card (e.g. /dev/video*) and try again.\n\n" + err);
     } else {
         log("Active driver: " + boundDriver());
+        if (want == "cx88")
+            applyCx88Format();
     }
     refreshDriverState();
     refreshCards();

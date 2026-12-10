@@ -1,0 +1,166 @@
+diff --git a/drivers/media/pci/cx88/cx88-blackbird.c b/drivers/media/pci/cx88/cx88-blackbird.c
+index 13b8cc468..b100a08cc 100644
+--- a/drivers/media/pci/cx88/cx88-blackbird.c
++++ b/drivers/media/pci/cx88/cx88-blackbird.c
+@@ -836,8 +836,8 @@ static int vidioc_try_fmt_vid_cap(struct file *file, void *priv,
+ 	f->fmt.pix.sizeimage    = dev->ts_packet_size * dev->ts_packet_count;
+ 	f->fmt.pix.colorspace   = V4L2_COLORSPACE_SMPTE170M;
+ 
+-	maxw = norm_maxw(core->tvnorm);
+-	maxh = norm_maxh(core->tvnorm);
++	maxw = norm_activew(core->tvnorm);
++	maxh = norm_activeh(core->tvnorm);
+ 
+ 	field = f->fmt.pix.field;
+ 
+diff --git a/drivers/media/pci/cx88/cx88-core.c b/drivers/media/pci/cx88/cx88-core.c
+index 52be42f9a..47ebd8996 100644
+--- a/drivers/media/pci/cx88/cx88-core.c
++++ b/drivers/media/pci/cx88/cx88-core.c
+@@ -47,6 +47,11 @@ static unsigned int nocomb;
+ module_param(nocomb, int, 0644);
+ MODULE_PARM_DESC(nocomb, "disable comb filter");
+ 
++static unsigned int fullraster_vdelay = 2;
++module_param(fullraster_vdelay, uint, 0644);
++MODULE_PARM_DESC(fullraster_vdelay,
++		 "vertical delay (frame lines) when capturing more than 480 lines (NTSC/PAL-M) [2]");
++
+ #define dprintk0(fmt, arg...)				\
+ 	printk(KERN_DEBUG pr_fmt("%s: core:" fmt),	\
+ 		__func__, ##arg)			\
+@@ -683,7 +688,8 @@ int cx88_set_scale(struct cx88_core *core, unsigned int width,
+ 		   unsigned int height, enum v4l2_field field)
+ {
+ 	unsigned int swidth  = norm_swidth(core->tvnorm);
+-	unsigned int sheight = norm_maxh(core->tvnorm);
++	unsigned int sheight = norm_activeh(core->tvnorm);
++	unsigned int vdelay  = norm_vdelay(core->tvnorm);
+ 	u32 value;
+ 
+ 	dprintk(1, "set_scale: %dx%d [%s%s,%s]\n", width, height,
+@@ -693,6 +699,22 @@ int cx88_set_scale(struct cx88_core *core, unsigned int width,
+ 	if (!V4L2_FIELD_HAS_BOTH(field))
+ 		height *= 2;
+ 
++	/*
++	 * Taller than the active picture: grow the capture window upwards.
++	 * Up to 486 lines (SMPTE 486-line active picture) the window gets two
++	 * thirds of the extra lines on top, like the 486 vs 480 line ranges.
++	 * Beyond that it starts right after vsync (fullraster_vdelay), so 525
++	 * lines give the whole frame, VBI included.
++	 */
++	if (height > sheight) {
++		unsigned int extra = height - sheight;
++		unsigned int up = (height <= 486) ? extra * 2 / 3 : extra;
++
++		vdelay = (vdelay > up + fullraster_vdelay) ? vdelay - up : fullraster_vdelay;
++		sheight = cx88_field_lines(height) * 2;
++		height  = sheight;
++	}
++
+ 	// recalc H delay and scale registers
+ 	value = (width * norm_hdelay(core->tvnorm)) / swidth;
+ 	value &= 0x3fe;
+@@ -710,9 +732,9 @@ int cx88_set_scale(struct cx88_core *core, unsigned int width,
+ 	dprintk(1, "set_scale: hactive 0x%04x\n", width);
+ 
+ 	// recalc V scale Register (delay is constant)
+-	cx_write(MO_VDELAY_EVEN, norm_vdelay(core->tvnorm));
+-	cx_write(MO_VDELAY_ODD,  norm_vdelay(core->tvnorm));
+-	dprintk(1, "set_scale: vdelay  0x%04x\n", norm_vdelay(core->tvnorm));
++	cx_write(MO_VDELAY_EVEN, vdelay);
++	cx_write(MO_VDELAY_ODD,  vdelay);
++	dprintk(1, "set_scale: vdelay  0x%04x\n", vdelay);
+ 
+ 	value = (0x10000 - (sheight * 512 / height - 512)) & 0x1fff;
+ 	cx_write(MO_VSCALE_EVEN,  value);
+diff --git a/drivers/media/pci/cx88/cx88-video.c b/drivers/media/pci/cx88/cx88-video.c
+index eaa46a2f9..a64fd43f9 100644
+--- a/drivers/media/pci/cx88/cx88-video.c
++++ b/drivers/media/pci/cx88/cx88-video.c
+@@ -425,7 +425,10 @@ static int queue_setup(struct vb2_queue *q,
+ 	struct cx88_core *core = dev->core;
+ 
+ 	*num_planes = 1;
+-	sizes[0] = (dev->fmt->depth * core->width * core->height) >> 3;
++	/* interlaced odd heights: both fields get the same line count */
++	sizes[0] = (dev->fmt->depth * core->width *
++		    (core->field == V4L2_FIELD_INTERLACED ?
++		     cx88_field_lines(core->height) * 2 : core->height)) >> 3;
+ 	return 0;
+ }
+ 
+@@ -440,7 +443,9 @@ static int buffer_prepare(struct vb2_buffer *vb)
+ 
+ 	buf->bpl = core->width * dev->fmt->depth >> 3;
+ 
+-	if (vb2_plane_size(vb, 0) < core->height * buf->bpl)
++	if (vb2_plane_size(vb, 0) < (core->field == V4L2_FIELD_INTERLACED ?
++				      cx88_field_lines(core->height) * 2 :
++				      core->height) * buf->bpl)
+ 		return -EINVAL;
+ 	vb2_set_plane_payload(vb, 0, core->height * buf->bpl);
+ 
+@@ -474,7 +479,7 @@ static int buffer_prepare(struct vb2_buffer *vb)
+ 		ret = cx88_risc_buffer(dev->pci, &buf->risc,
+ 				       sgt->sgl, 0, buf->bpl,
+ 				       buf->bpl, buf->bpl,
+-				       core->height >> 1);
++				       cx88_field_lines(core->height));
+ 		break;
+ 	}
+ 	dprintk(2,
+@@ -759,7 +764,9 @@ static int vidioc_try_fmt_vid_cap(struct file *file, void *priv,
+ 	f->fmt.pix.bytesperline =
+ 		(f->fmt.pix.width * fmt->depth) >> 3;
+ 	f->fmt.pix.sizeimage =
+-		f->fmt.pix.height * f->fmt.pix.bytesperline;
++		(field == V4L2_FIELD_INTERLACED ?
++		 cx88_field_lines(f->fmt.pix.height) * 2 :
++		 f->fmt.pix.height) * f->fmt.pix.bytesperline;
+ 	f->fmt.pix.colorspace = V4L2_COLORSPACE_SMPTE170M;
+ 
+ 	return 0;
+diff --git a/drivers/media/pci/cx88/cx88.h b/drivers/media/pci/cx88/cx88.h
+index 2ff3226a5..2b9712776 100644
+--- a/drivers/media/pci/cx88/cx88.h
++++ b/drivers/media/pci/cx88/cx88.h
+@@ -85,6 +85,22 @@ enum cx8802_board_access {
+ /* ----------------------------------------------------------- */
+ /* tv norms                                                    */
+ 
++/* Standard active picture (what the stock driver captures) */
++static inline unsigned int norm_activew(v4l2_std_id norm)
++{
++	return 720;
++}
++
++static inline unsigned int norm_activeh(v4l2_std_id norm)
++{
++	return (norm & V4L2_STD_525_60) ? 480 : 576;
++}
++
++/*
++ * Full-frame extension: on 525-line standards (NTSC, PAL-M) up to 525 lines
++ * can be captured instead of the 480 active ones. The width stays at 720:
++ * wider captures are unreliable on this chip (and never above 768 on PAL-M).
++ */
+ static inline unsigned int norm_maxw(v4l2_std_id norm)
+ {
+ 	return 720;
+@@ -92,7 +108,13 @@ static inline unsigned int norm_maxw(v4l2_std_id norm)
+ 
+ static inline unsigned int norm_maxh(v4l2_std_id norm)
+ {
+-	return (norm & V4L2_STD_525_60) ? 480 : 576;
++	return (norm & V4L2_STD_525_60) ? 525 : 576;
++}
++
++/* Lines per field actually captured for a given frame height */
++static inline unsigned int cx88_field_lines(unsigned int height)
++{
++	return (height + 1) >> 1;
+ }
+ 
+ /* ----------------------------------------------------------- */
